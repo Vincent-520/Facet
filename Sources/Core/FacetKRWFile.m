@@ -187,14 +187,16 @@ static BOOL FacetIsHeapPointer(uint64_t value) {
     if (!FacetIsKernelPointer(value)) return NO;
     uint64_t canonical = FacetCanonicalize(value);
     if (FacetUsesClassicVA()) {
-        // Match Terminus RemoteCall's moving 39-bit zone-map candidate range.
+        // Match Terminus's live socket-carrier pointer range for 39-bit
+        // kernels. The old c0..f0 window rejected valid A18 zone pointers
+        // (for example fileproc) as "no live fileproc".
         // The proc/fd/vnode/sandbox chain checks below remain authoritative.
         uint64_t top = canonical >> 32;
-        return top >= 0xffffffc0ULL && top <= 0xfffffff0ULL;
+        return top >= 0xffffff80ULL && top <= 0xfffffffeULL;
     }
     uint64_t normalized = canonical | kTagMask;
-    return normalized >= 0xfffffe1000000000ULL &&
-        normalized < 0xfffffe4000000000ULL;
+    uint64_t top = normalized >> 32;
+    return top >= 0xfffffc00ULL && top <= 0xfffffffeULL;
 }
 
 // Hardware MTE (FEAT_MTE) tells us whether the kalloc type tag in bits 56-59
@@ -222,6 +224,9 @@ static BOOL FacetHasHardwareMTE(void) {
 
 static uint64_t FacetPointerForAccess(uint64_t raw) {
     uint64_t canonical = FacetCanonicalize(raw);
+    // 39-bit kernels carry no MTE tag in bits 59:56. Return the cleaned
+    // canonical address, matching Terminus's SocketPreflightPointer.
+    if (FacetUsesClassicVA()) return canonical;
     // Only re-apply the kalloc type tag on hardware that actually validates it.
     // Without hardware MTE the tag is non-canonical address noise that trips
     // access_ok() on the socket carrier's copyin path, so keep the address clean.
